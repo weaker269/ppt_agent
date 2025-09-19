@@ -1,0 +1,104 @@
+version: '3.8'
+
+services:
+  # PPT-Agent 主应用
+  ppt-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ppt-agent-app
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./logs:/app/logs
+      - ./uploads:/app/uploads
+      - ./temp:/app/temp
+      - ./.env:/app/.env
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - ppt-agent-network
+
+  # Redis 服务（用于 Celery）
+  redis:
+    image: redis:7-alpine
+    container_name: ppt-agent-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    networks:
+      - ppt-agent-network
+    command: redis-server --appendonly yes
+
+  # Celery Worker
+  celery-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ppt-agent-worker
+    volumes:
+      - ./logs:/app/logs
+      - ./uploads:/app/uploads
+      - ./temp:/app/temp
+      - ./.env:/app/.env
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - ppt-agent-network
+    command: celery -A src.celery_app.celery worker --loglevel=info --concurrency=2
+
+  # Celery Beat（定时任务调度器）
+  celery-beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ppt-agent-beat
+    volumes:
+      - ./logs:/app/logs
+      - ./.env:/app/.env
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - ppt-agent-network
+    command: celery -A src.celery_app.celery beat --loglevel=info
+
+  # Flower（Celery 监控界面）
+  flower:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ppt-agent-flower
+    ports:
+      - "5555:5555"
+    volumes:
+      - ./.env:/app/.env
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - ppt-agent-network
+    command: celery -A src.celery_app.celery flower --port=5555
+
+volumes:
+  redis_data:
+
+networks:
+  ppt-agent-network:
+    driver: bridge
